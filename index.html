@@ -3047,10 +3047,10 @@ function ensureTopbarLayout() {
                     <span>Usulan Admin Satker</span>
                 </a>
 
-                <a href="https://script.google.com/macros/s/AKfycbxxDP4dMr1iYN_6Ij26riM93t8KP4u91yVxy_GB4T43E-Fhve2ciLFxU4dmtO1e4FEQ7w/exec" class="nav-item topbar-nav-link" id="menu-btn-srikandi-track">
+                <button onclick="navigate('srikandi-track')" class="nav-item topbar-nav-link" id="menu-btn-srikandi-track">
                     <i data-lucide="route" class="w-5 h-5"></i>
                     <span>SRIKANDI Track</span>
-                </a>
+                </button>
 
             </nav>
 
@@ -3925,6 +3925,14 @@ function ensureTopbarLayout() {
                 });
                 return;
             }
+            if (currentSection === 'srikandi-track') {
+                renderUserGate(() => {
+                    container.innerHTML = renderSrikandiTrackPage();
+                    lucide.createIcons();
+                    loadMyUsageReports();
+                });
+                return;
+            }
             if (currentSection === 'faq') { container.innerHTML = renderFaqSection(); lucide.createIcons(); return; }
             if (currentSection === 'admin-evaluasi') {
                 renderAdminGate(() => {
@@ -4130,6 +4138,321 @@ function ensureTopbarLayout() {
                 if (i <= val) { el.classList.remove('text-slate-600'); el.classList.add('text-amber-400'); }
                 else { el.classList.remove('text-amber-400'); el.classList.add('text-slate-600'); }
             }
+        }
+
+
+        // --- SRIKANDI TRACK: FORMULIR PENGGUNAAN SRIKANDI (SUPABASE) ---
+        // Diisi oleh setiap Admin Satker OPD (satu laporan per periode bulan) untuk
+        // memonitoring implementasi SRIKANDI. Jalankan SQL berikut di Supabase (SQL Editor):
+        //
+        //   create table srikandi_usage (
+        //     id bigint generated always as identity primary key,
+        //     user_id uuid not null references auth.users(id) on delete cascade,
+        //     user_email text,
+        //     satker text not null,
+        //     nama_admin text not null,
+        //     nip text,
+        //     jabatan text,
+        //     no_hp text not null,
+        //     periode_bulan int not null check (periode_bulan between 1 and 12),
+        //     periode_tahun int not null,
+        //     status_penggunaan text not null,      -- 'sepenuhnya' | 'sebagian' | 'belum'
+        //     jumlah_pegawai int not null default 0,
+        //     jumlah_user_aktif int not null default 0,
+        //     jumlah_pejabat_tte int not null default 0,
+        //     naskah_masuk int not null default 0,
+        //     naskah_keluar int not null default 0,
+        //     naskah_tte int not null default 0,
+        //     disposisi int not null default 0,
+        //     arsip_berkas int not null default 0,
+        //     fitur_digunakan jsonb not null default '[]'::jsonb,
+        //     kendala jsonb not null default '[]'::jsonb,
+        //     kendala_lain text,
+        //     kebutuhan_pendampingan text,
+        //     catatan text,
+        //     created_at timestamptz not null default now(),
+        //     unique (user_id, periode_bulan, periode_tahun)
+        //   );
+        //   alter table srikandi_usage enable row level security;
+        //   create policy "Pengguna lihat laporan sendiri" on srikandi_usage for select using (auth.uid() = user_id);
+        //   create policy "Pengguna isi laporan" on srikandi_usage for insert with check (auth.uid() = user_id);
+        //   create policy "Pengguna hapus laporan sendiri" on srikandi_usage for delete using (auth.uid() = user_id);
+        //   create policy "Admin lihat semua laporan" on srikandi_usage for select using ((select auth.jwt()->>'aal') = 'aal2');
+        //   create policy "Admin hapus laporan" on srikandi_usage for delete using ((select auth.jwt()->>'aal') = 'aal2');
+
+        const ST_BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+        const ST_FITUR = ['Naskah Masuk','Naskah Keluar','Disposisi','Tanda Tangan Elektronik (TTE)','Pemberkasan Arsip Aktif','Agenda & Buku Registrasi','Tembusan','Koordinasi / Arahan'];
+        const ST_KENDALA = ['Jaringan internet tidak stabil','Server SRIKANDI lambat / gangguan','Pegawai belum memahami cara penggunaan','Sertifikat TTE belum aktif / bermasalah','Hak akses pengguna belum sesuai','Pimpinan belum mendukung penuh','Surat dari luar instansi masih manual','Perangkat (komputer/HP) terbatas'];
+
+        function stEsc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function stSectionTitle(num, title, desc) {
+            return `
+                <div class="flex items-start gap-3 pb-3 border-b border-slate-800/80">
+                    <span class="flex-shrink-0 w-7 h-7 rounded-full bg-amber-500 text-slate-950 text-xs font-extrabold flex items-center justify-center">${num}</span>
+                    <div>
+                        <h3 class="text-sm font-extrabold text-slate-100 leading-tight">${title}</h3>
+                        <p class="text-[11px] text-slate-500 mt-0.5">${desc}</p>
+                    </div>
+                </div>`;
+        }
+
+        function stInput(id, label, opts = {}) {
+            const { type = 'text', placeholder = '', required = false, value = '', readonly = false, hint = '' } = opts;
+            const numAttrs = type === 'number' ? 'min="0" step="1" inputmode="numeric"' : '';
+            return `
+                <div>
+                    <label for="${id}" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">${label}${required ? ' *' : ''}</label>
+                    <input id="${id}" type="${type}" ${numAttrs} value="${stEsc(value)}" placeholder="${stEsc(placeholder)}" ${readonly ? 'readonly' : ''} class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500 ${readonly ? 'opacity-70 cursor-not-allowed' : ''}">
+                    ${hint ? `<p class="text-[10px] text-slate-600 mt-1">${hint}</p>` : ''}
+                </div>`;
+        }
+
+        function stChecks(name, items) {
+            return `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">` + items.map((t, i) => `
+                <label class="flex items-start gap-2.5 bg-slate-900/60 border border-slate-800 hover:border-amber-500/60 rounded-lg px-3 py-2.5 cursor-pointer transition">
+                    <input type="checkbox" name="${name}" value="${stEsc(t)}" class="mt-0.5 w-4 h-4 accent-amber-500 flex-shrink-0">
+                    <span class="text-xs text-slate-300 leading-snug">${t}</span>
+                </label>`).join('') + `</div>`;
+        }
+
+        function renderSrikandiTrackPage() {
+            const u = currentPublicUser;
+            const meta = (u && u.user_metadata) || {};
+            const now = new Date();
+            const defaultBulan = now.getMonth() + 1;
+            const tahunList = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
+            const statusOpts = [
+                ['sepenuhnya', 'Sepenuhnya', 'Seluruh persuratan dan kearsipan sudah lewat SRIKANDI'],
+                ['sebagian', 'Sebagian', 'Sebagian masih manual / belum semua fitur dipakai'],
+                ['belum', 'Belum', 'Belum menggunakan SRIKANDI secara rutin']
+            ];
+
+            return `
+                <div class="space-y-6" id="srikandi-track-area">
+                    <div class="border-b border-slate-800/80 pb-4">
+                        <h2 class="text-xl md:text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
+                            <span class="w-1.5 h-6 bg-amber-500 rounded-full inline-block"></span> Formulir Penggunaan SRIKANDI
+                        </h2>
+                        <p class="text-xs font-bold uppercase tracking-wide text-amber-400 mt-2">SRIKANDI Track &middot; Diisi oleh Admin Satker OPD</p>
+                    </div>
+                    <p class="text-slate-400 text-sm leading-relaxed">Formulir ini digunakan untuk memonitoring implementasi SRIKANDI di setiap OPD. Mohon diisi sesuai kondisi sebenarnya pada periode yang dilaporkan. Satu Admin Satker mengisi satu laporan untuk setiap bulan.</p>
+
+                    <div class="bg-slate-950/30 border border-slate-800 rounded-2xl p-5 md:p-6 space-y-7">
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(1, 'Identitas Admin Satker', 'Data pengisi formulir')}
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div class="md:col-span-2">${stInput('st-satker', 'Nama OPD / Satker', { required: true, placeholder: 'Contoh: Dinas Komunikasi dan Informatika' })}</div>
+                                ${stInput('st-nama', 'Nama Admin Satker', { required: true, value: meta.full_name || meta.name || '', placeholder: 'Nama lengkap beserta gelar' })}
+                                ${stInput('st-nip', 'NIP', { placeholder: '18 digit NIP (jika ada)' })}
+                                ${stInput('st-jabatan', 'Jabatan', { placeholder: 'Contoh: Pengelola Kearsipan' })}
+                                ${stInput('st-hp', 'No. HP / WhatsApp', { type: 'tel', required: true, placeholder: '08xxxxxxxxxx' })}
+                                <div class="md:col-span-2">${stInput('st-email', 'Email Akun', { value: (u && u.email) || '', readonly: true })}</div>
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(2, 'Periode Pelaporan', 'Bulan dan tahun data yang dilaporkan')}
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label for="st-bulan" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Bulan *</label>
+                                    <select id="st-bulan" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500">
+                                        ${ST_BULAN.map((b, i) => `<option value="${i + 1}" ${i + 1 === defaultBulan ? 'selected' : ''}>${b}</option>`).join('')}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label for="st-tahun" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Tahun *</label>
+                                    <select id="st-tahun" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500">
+                                        ${tahunList.map(t => `<option value="${t}" ${t === now.getFullYear() ? 'selected' : ''}>${t}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(3, 'Status Penggunaan SRIKANDI', 'Apakah satker Anda sudah menggunakan SRIKANDI untuk persuratan?')}
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                ${statusOpts.map(([v, t, d]) => `
+                                    <label class="flex items-start gap-2.5 bg-slate-900/60 border border-slate-800 hover:border-amber-500/60 rounded-xl px-3.5 py-3 cursor-pointer transition has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/10">
+                                        <input type="radio" name="st-status" value="${v}" class="mt-0.5 w-4 h-4 accent-amber-500 flex-shrink-0">
+                                        <span><span class="block text-sm font-bold text-slate-100">${t}</span><span class="block text-[11px] text-slate-500 leading-snug mt-0.5">${d}</span></span>
+                                    </label>`).join('')}
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(4, 'Pengguna SRIKANDI', 'Jumlah pegawai dan pengguna di satker Anda')}
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                ${stInput('st-pegawai', 'Jumlah Pegawai', { type: 'number', required: true, placeholder: '0' })}
+                                ${stInput('st-aktif', 'Pengguna Aktif', { type: 'number', required: true, placeholder: '0', hint: 'Login minimal 1x pada periode ini' })}
+                                ${stInput('st-pejabat-tte', 'Pejabat Ber-TTE', { type: 'number', placeholder: '0', hint: 'Sertifikat BSrE aktif' })}
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(5, 'Volume Penggunaan', 'Jumlah naskah dan berkas yang diproses lewat SRIKANDI pada periode ini')}
+                            <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                                ${stInput('st-nm', 'Naskah Masuk', { type: 'number', placeholder: '0' })}
+                                ${stInput('st-nk', 'Naskah Keluar', { type: 'number', placeholder: '0' })}
+                                ${stInput('st-tte', 'Naskah Ber-TTE', { type: 'number', placeholder: '0' })}
+                                ${stInput('st-disposisi', 'Disposisi', { type: 'number', placeholder: '0' })}
+                                ${stInput('st-arsip', 'Berkas Diarsipkan', { type: 'number', placeholder: '0' })}
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(6, 'Fitur yang Sudah Digunakan', 'Centang semua fitur yang rutin dipakai')}
+                            ${stChecks('st-fitur', ST_FITUR)}
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(7, 'Kendala', 'Centang kendala yang dihadapi (boleh lebih dari satu)')}
+                            ${stChecks('st-kendala', ST_KENDALA)}
+                            <div>
+                                <label for="st-kendala-lain" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Kendala Lainnya</label>
+                                <textarea id="st-kendala-lain" rows="3" maxlength="1500" placeholder="Jelaskan kendala lain yang belum tercantum..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500 resize-none"></textarea>
+                            </div>
+                        </section>
+
+                        <section class="space-y-4">
+                            ${stSectionTitle(8, 'Kebutuhan Pendampingan', 'Bantu kami menentukan prioritas pendampingan')}
+                            <div>
+                                <label for="st-pendampingan" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Kebutuhan Pendampingan</label>
+                                <select id="st-pendampingan" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500">
+                                    <option value="">Pilih kebutuhan</option>
+                                    <option>Tidak membutuhkan pendampingan</option>
+                                    <option>Bimtek / pelatihan pengguna</option>
+                                    <option>Pendampingan teknis langsung ke satker</option>
+                                    <option>Bantuan pengajuan / aktivasi TTE</option>
+                                    <option>Bantuan pengaturan hak akses</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="st-catatan" class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Catatan / Saran</label>
+                                <textarea id="st-catatan" rows="3" maxlength="1500" placeholder="Tuliskan catatan atau saran untuk Admin Instansi..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-amber-500 resize-none"></textarea>
+                            </div>
+                        </section>
+
+                        <button id="st-submit-btn" onclick="submitSrikandiUsage()" class="w-full py-3 rounded-xl bg-[#ff0000] hover:bg-[#e60000] text-white font-extrabold text-sm transition shadow-lg shadow-[#ff0000]/20 flex items-center justify-center gap-2">
+                            <i data-lucide="send" class="w-4 h-4"></i> <span>Kirim Laporan Penggunaan</span>
+                        </button>
+                    </div>
+
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-300 uppercase tracking-wider mb-3">Riwayat Pengisian Saya</h3>
+                        <div id="st-history-list" class="space-y-3">
+                            <p class="text-xs text-slate-500">Memuat data...</p>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function stNum(id) {
+            const v = (document.getElementById(id)?.value || '').trim();
+            if (v === '') return 0;
+            const n = Number(v);
+            return Number.isInteger(n) && n >= 0 ? n : NaN;
+        }
+        function stVal(id) { return (document.getElementById(id)?.value || '').trim(); }
+        function stChecked(name) { return Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map(el => el.value); }
+
+        async function submitSrikandiUsage() {
+            const btn = document.getElementById('st-submit-btn');
+            const satker = stVal('st-satker'), nama = stVal('st-nama'), hp = stVal('st-hp');
+            const status = document.querySelector('input[name="st-status"]:checked')?.value;
+
+            if (!satker) { showToast('Nama OPD / Satker wajib diisi.', 'error'); return; }
+            if (!nama) { showToast('Nama Admin Satker wajib diisi.', 'error'); return; }
+            if (!/^[0-9+\-\s]{8,16}$/.test(hp)) { showToast('No. HP / WhatsApp tidak valid.', 'error'); return; }
+            if (!status) { showToast('Pilih status penggunaan SRIKANDI.', 'error'); return; }
+
+            const nums = {
+                jumlah_pegawai: stNum('st-pegawai'), jumlah_user_aktif: stNum('st-aktif'), jumlah_pejabat_tte: stNum('st-pejabat-tte'),
+                naskah_masuk: stNum('st-nm'), naskah_keluar: stNum('st-nk'), naskah_tte: stNum('st-tte'),
+                disposisi: stNum('st-disposisi'), arsip_berkas: stNum('st-arsip')
+            };
+            if (Object.values(nums).some(n => Number.isNaN(n))) { showToast('Isian angka harus bilangan bulat tidak negatif.', 'error'); return; }
+            if (!document.getElementById('st-pegawai').value.trim()) { showToast('Jumlah pegawai wajib diisi.', 'error'); return; }
+            if (nums.jumlah_user_aktif > nums.jumlah_pegawai) { showToast('Pengguna aktif tidak boleh melebihi jumlah pegawai.', 'error'); return; }
+            if (nums.jumlah_pejabat_tte > nums.jumlah_pegawai) { showToast('Pejabat ber-TTE tidak boleh melebihi jumlah pegawai.', 'error'); return; }
+            if (!supabaseClient || !currentPublicUser) { showToast('Database belum terkonfigurasi atau Anda belum masuk.', 'error'); return; }
+
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> <span>Mengirim...</span>`;
+            lucide.createIcons();
+
+            const { error } = await supabaseClient.from('srikandi_usage').insert([{
+                user_id: currentPublicUser.id,
+                user_email: currentPublicUser.email || null,
+                satker, nama_admin: nama,
+                nip: stVal('st-nip') || null,
+                jabatan: stVal('st-jabatan') || null,
+                no_hp: hp,
+                periode_bulan: Number(stVal('st-bulan')),
+                periode_tahun: Number(stVal('st-tahun')),
+                status_penggunaan: status,
+                ...nums,
+                fitur_digunakan: stChecked('st-fitur'),
+                kendala: stChecked('st-kendala'),
+                kendala_lain: stVal('st-kendala-lain') || null,
+                kebutuhan_pendampingan: stVal('st-pendampingan') || null,
+                catatan: stVal('st-catatan') || null
+            }]);
+
+            btn.disabled = false;
+            btn.innerHTML = `<i data-lucide="send" class="w-4 h-4"></i> <span>Kirim Laporan Penggunaan</span>`;
+            lucide.createIcons();
+
+            if (error) {
+                if (error.code === '23505') showToast('Anda sudah mengirim laporan untuk periode ini. Hapus laporan lama di Riwayat jika ingin mengisi ulang.', 'error');
+                else showToast('Gagal mengirim laporan: ' + error.message, 'error');
+                return;
+            }
+            showToast('Laporan penggunaan SRIKANDI berhasil dikirim. Terima kasih!', 'success');
+            navigate('srikandi-track');
+        }
+
+        async function loadMyUsageReports() {
+            const list = document.getElementById('st-history-list');
+            if (!list) return;
+            if (!supabaseClient || !currentPublicUser) { list.innerHTML = `<p class="text-xs text-slate-500">Riwayat belum dapat dimuat.</p>`; return; }
+            const { data, error } = await supabaseClient.from('srikandi_usage').select('*')
+                .eq('user_id', currentPublicUser.id)
+                .order('periode_tahun', { ascending: false }).order('periode_bulan', { ascending: false });
+            if (error) { list.innerHTML = `<p class="text-xs text-rose-400">Gagal memuat riwayat. Pastikan tabel srikandi_usage sudah dibuat di Supabase.</p>`; return; }
+            if (!data || data.length === 0) { list.innerHTML = `<p class="text-xs text-slate-500">Belum ada laporan yang Anda kirim.</p>`; return; }
+            const statusLabel = { sepenuhnya: 'Sepenuhnya', sebagian: 'Sebagian', belum: 'Belum' };
+            const statusCls = { sepenuhnya: 'text-emerald-300 bg-emerald-950/50 border-emerald-800', sebagian: 'text-amber-300 bg-amber-950/50 border-amber-800', belum: 'text-rose-300 bg-rose-950/50 border-rose-800' };
+            list.innerHTML = data.map(r => `
+                <div class="bg-slate-900/40 border border-slate-800 rounded-xl p-4 space-y-2">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <p class="text-sm font-bold text-slate-100">${stEsc(r.satker)}</p>
+                            <p class="text-[11px] text-slate-500">Periode ${ST_BULAN[r.periode_bulan - 1]} ${r.periode_tahun} &middot; ${stEsc(r.nama_admin)}</p>
+                        </div>
+                        <span class="text-[10px] font-bold px-2.5 py-1 rounded-full border ${statusCls[r.status_penggunaan] || ''}">${statusLabel[r.status_penggunaan] || stEsc(r.status_penggunaan)}</span>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                        ${[['Pengguna Aktif', r.jumlah_user_aktif + '/' + r.jumlah_pegawai], ['Naskah Masuk', r.naskah_masuk], ['Naskah Keluar', r.naskah_keluar], ['Ber-TTE', r.naskah_tte]].map(([l, v]) => `
+                            <div class="bg-slate-950/40 border border-slate-800 rounded-lg py-2"><p class="text-sm font-extrabold text-slate-100">${v}</p><p class="text-[9px] uppercase tracking-wider text-slate-500 font-bold">${l}</p></div>`).join('')}
+                    </div>
+                    <div class="flex items-center justify-between pt-1">
+                        <p class="text-[10px] text-slate-600">Dikirim: ${new Date(r.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                        <button onclick="deleteMyUsageReport(${r.id})" class="text-[11px] font-semibold text-slate-500 hover:text-rose-400 flex items-center gap-1"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Hapus</button>
+                    </div>
+                </div>`).join('');
+            lucide.createIcons();
+        }
+
+        async function deleteMyUsageReport(id) {
+            if (!confirm('Hapus laporan ini? Anda dapat mengisi ulang setelahnya.')) return;
+            const { error } = await supabaseClient.from('srikandi_usage').delete().eq('id', id).eq('user_id', currentPublicUser.id);
+            if (error) { showToast('Gagal menghapus: ' + error.message, 'error'); return; }
+            showToast('Laporan dihapus.', 'success');
+            loadMyUsageReports();
         }
 
         function renderEvaluasiForm() {
@@ -5348,7 +5671,7 @@ function ensureTopbarLayout() {
                     ensureTopbarLayout();
                     await checkAdminAccess();
                     await handleGoogleAdminIntent();
-                    if (['evaluasi', 'permohonan', 'admin-evaluasi', 'admin-livechat', 'admin-permohonan'].includes(currentSection)) {
+                    if (['evaluasi', 'permohonan', 'srikandi-track', 'admin-evaluasi', 'admin-livechat', 'admin-permohonan'].includes(currentSection)) {
                         renderContent();
                     }
                     requestAnimationFrame(() => {
