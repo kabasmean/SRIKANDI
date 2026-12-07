@@ -10,8 +10,12 @@
 // - Fitur yang butuh server aktif (Live Chat, Login Admin, kirim Evaluasi) TIDAK
 //   bisa berfungsi saat offline karena butuh Supabase — ini normal dan sudah
 //   ditangani dengan pengecekan koneksi di kode utama (showToast peringatan).
+//
+// CATATAN DEPLOY: naikkan CACHE_VERSION di bawah (v2 -> v3 -> ...) SETIAP KALI
+// Anda men-deploy perubahan besar pada index.html. Perubahan isi sw.js membuat
+// browser memasang service worker baru dan menghapus cache versi lama.
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = 'kabasmean-cache-' + CACHE_VERSION;
 
 // './' merujuk ke halaman HTML utama tempat sw.js didaftarkan (mis. index.html).
@@ -98,12 +102,17 @@ self.addEventListener('fetch', (event) => {
 
   if (isNavigationRequest(request)) {
     // Network First untuk dokumen HTML agar update terbaru selalu diprioritaskan saat online.
+    // PERBAIKAN: { cache: 'no-cache' } memaksa browser memvalidasi ke server dan
+    // melewati cache HTTP (GitHub Pages memberi max-age ~10 menit), sehingga
+    // index.html lama tidak lagi tersaji setelah deploy baru.
     event.respondWith(
       (async () => {
         try {
-          const fresh = await fetch(request);
-          const cache = await caches.open(CACHE_NAME);
-          cache.put('./', fresh.clone());
+          const fresh = await fetch(request, { cache: 'no-cache' });
+          if (fresh && fresh.ok) {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put('./', fresh.clone());
+          }
           return fresh;
         } catch (e) {
           const cache = await caches.open(CACHE_NAME);
@@ -121,7 +130,7 @@ self.addEventListener('fetch', (event) => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request, { ignoreVary: true });
 
-      const networkFetch = fetch(request.mode === 'no-cors' ? request : request)
+      const networkFetch = fetch(request)
         .then((res) => {
           cache.put(request, res.clone());
           return res;
